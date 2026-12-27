@@ -92,11 +92,48 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(service.status()["last_command_reply_hex"], "ff 05 00 00")
 
     def test_click_to_move_is_blocked_while_running(self):
-        service = ControllerService(FakeSerialTransport)
-        service.connect("fake-port", "dk8-official")
+        service = self._connected_mode4_service()
         service._state["device_running"] = True
-        with self.assertRaises(ServiceError):
+        self._assert_point_blocked(service)
+
+    def test_click_to_move_requires_stop_after_pause(self):
+        service = self._connected_mode4_service()
+        service._state["device_running"] = True
+        service.action("pause", {}, False)
+        self.assertTrue(service.status()["paused"])
+        self._assert_point_blocked(service)
+
+        # Stopping an outline must not make a paused job look idle.
+        service.action("outline-stop", {}, False)
+        self._assert_point_blocked(service)
+
+        service.action("resume", {}, False)
+        self.assertFalse(service.status()["paused"])
+        self._assert_point_blocked(service)
+
+        service.action("pause", {}, False)
+        service.action("stop", {}, False)
+        self.assertFalse(service.status()["paused"])
+        writes = len(service._transport.writes)
+        service.action("point", {"x": 100, "y": 100}, False)
+        self.assertGreater(len(service._transport.writes), writes)
+
+    def _connected_mode4_service(self):
+        class Mode4Transport(FakeSerialTransport):
+            def read_available(self, settle_seconds=0.15):
+                if len(self.writes) == 1:
+                    return bytes.fromhex("ff 01 00 00 ff 02 01 00 ff 0a 00 46")
+                return b""
+
+        service = ControllerService(Mode4Transport)
+        service.connect("fake-port", "dk8-official")
+        return service
+
+    def _assert_point_blocked(self, service):
+        writes = len(service._transport.writes)
+        with self.assertRaisesRegex(ServiceError, "stop the current engraving"):
             service.action("point", {"x": 100, "y": 100}, False)
+        self.assertEqual(len(service._transport.writes), writes)
 
     def test_mode4_complete_unconfirmed_bitmap_is_reused_when_engraving_starts(self):
         class Mode4Transport(FakeSerialTransport):

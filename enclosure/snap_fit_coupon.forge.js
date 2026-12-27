@@ -3,7 +3,7 @@
 // the same top/bottom snap geometry used by the removable front.
 
 const openingH = Param.number("Front Opening Height", 132.0, {
-  min: 105.0, max: 155.0, step: 0.25, unit: "mm",
+  min: 105.0, max: 155.0, step: 0.05, unit: "mm",
 });
 const panelThickness = Param.number("Panel Thickness", 3.0, {
   min: 1.8, max: 5.0, step: 0.1, unit: "mm",
@@ -17,6 +17,9 @@ const overlap = Param.number("Frame Overlap", 6.0, {
 const interference = Param.number("Clip Interference", 0.25, {
   min: 0.0, max: 0.8, step: 0.05, unit: "mm",
 });
+const barbClearance = Param.number("Barb Clearance", 0.15, {
+  min: 0.0, max: 0.6, step: 0.05, unit: "mm",
+});
 const beam = Param.number("Clip Beam Thickness", 1.3, {
   min: 0.8, max: 2.2, step: 0.1, unit: "mm",
 });
@@ -24,8 +27,9 @@ const beam = Param.number("Clip Beam Thickness", 1.3, {
 const stripW = 22;
 const stripH = openingH + 2 * overlap;
 const clipW = 12;
-const depth = frameThickness + 2.0;
 const barbH = 1.1;
+// The underside of the barb catches just behind the back of the frame.
+const depth = frameThickness + barbClearance + barbH;
 const bodyY = openingH / 2 - beam / 2 - 0.15;
 const barbY = openingH / 2 - beam / 2 + interference / 2;
 
