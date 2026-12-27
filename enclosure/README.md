@@ -5,6 +5,10 @@ a removable front panel. The parts grip the top and bottom edges of the large
 frame openings with compliant printed tongues, so they do not require drilling
 or removing the engraver's screws.
 
+> **The committed STL and 3MF files are out of date.** They predate the Barb
+> Clearance fix and leave about 0.9 mm of front-to-back play. Re-export from the
+> `.forge.js` sources (see Commands) before printing.
+
 ## Important: measure before printing
 
 NEJE product pages consistently publish an overall envelope near **160 mm wide,
@@ -33,7 +37,9 @@ slicers can also import its three 3MF objects and auto-arrange them.
 3. Print it in the same material, layer height, wall count, and orientation as
    the final panels.
 4. Start with 0.15–0.25 mm clip interference for PETG. Reduce it if the clip is
-   too tight; increase it in 0.05 mm steps if it rattles.
+   too tight; increase it in 0.05 mm steps if it is loose vertically.
+   If the panel slides front to back, check Frame Thickness and reduce Barb
+   Clearance; if the barbs do not snap behind the frame, increase it.
 5. Transfer the proven settings to the enclosure model, export the three named
    parts, and slice them broad-face-down with the tongues upward.
 
@@ -47,9 +53,10 @@ acrylic frame; old acrylic can crack around screw holes.
 `solid` is the safest printable default. `laser-window opening` creates an
 aperture for a separate sheet; attach that sheet to the back of the bezel with
 thin high-temperature tape or mechanical retainers added after its exact
-thickness is known. Ordinary colored acrylic is not laser eye protection. Use
-only certified filtering material rated for the wavelength and optical power
-of the installed module.
+thickness is known. The model reports an error if the window is too large to
+leave a solid border around the snap tongues. Ordinary colored acrylic is not
+laser eye protection. Use only certified filtering material rated for the
+wavelength and optical power of the installed module.
 
 ## Safety limitations
 

@@ -28,6 +28,7 @@ class ControllerService:
             "connected": False,
             "uploading": False,
             "device_running": False,
+            "paused": False,
             "phase": "Disconnected",
             "sent": 0,
             "total": 0,
@@ -77,6 +78,7 @@ class ControllerService:
                 connected=True,
                 uploading=False,
                 device_running=False,
+                paused=False,
                 phase=(
                     f"Detected DK-8-KZ mode {machine_mode}"
                     if verified
@@ -112,6 +114,7 @@ class ControllerService:
             connected=False,
             uploading=False,
             device_running=False,
+            paused=False,
             phase="Disconnected",
             sent=0,
             total=0,
@@ -149,8 +152,12 @@ class ControllerService:
             return
         if self._state["uploading"]:
             raise ServiceError("only Stop is available while an image is uploading")
-        if name == "point" and self._state["device_running"]:
-            raise ServiceError("click-to-move is available only while the engraver is idle")
+        # A paused job can still be resumed, so moving the head would offset the
+        # rest of the burn. Only Stop makes the controller idle.
+        if name == "point" and (self._state["device_running"] or self._state["paused"]):
+            raise ServiceError(
+                "stop the current engraving before moving the positioning laser"
+            )
         try:
             clean_parameters = {
                 key: int(value)
@@ -164,11 +171,11 @@ class ControllerService:
         with self._lock:
             self._state["error"] = None
             if name == "stop":
-                self._state.update(device_running=False, phase="Stopped")
+                self._state.update(device_running=False, paused=False, phase="Stopped")
             elif name == "pause":
-                self._state.update(device_running=False, phase="Paused")
+                self._state.update(device_running=False, paused=True, phase="Paused")
             elif name == "resume":
-                self._state.update(device_running=True, phase="Resumed")
+                self._state.update(device_running=True, paused=False, phase="Resumed")
             else:
                 self._state["phase"] = f"Sent {name} command"
             self._state["last_command_reply_hex"] = reply.hex(" ")
@@ -229,12 +236,15 @@ class ControllerService:
                     )
                 with self._lock:
                     if self._cancel.is_set():
-                        self._state.update(device_running=False, phase="Stopped")
+                        self._state.update(
+                            device_running=False, paused=False, phase="Stopped"
+                        )
                     else:
                         if protocol.info.get("prepare", False):
                             self._prepared_signature = signature
                         self._state.update(
                             device_running=True,
+                            paused=False,
                             phase="Engraving started",
                             prepared=True,
                             error=None,
@@ -291,7 +301,12 @@ class ControllerService:
                 )
                 with self._lock:
                     if self._cancel.is_set():
-                        self._state.update(device_running=False, phase="Stopped", prepared=False)
+                        self._state.update(
+                            device_running=False,
+                            paused=False,
+                            phase="Stopped",
+                            prepared=False,
+                        )
                     else:
                         self._prepared_signature = signature
                         self._state.update(

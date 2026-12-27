@@ -711,7 +711,8 @@ function updateButtons() {
   ui.outline.textContent = outlineActive ? 'Stop outline' : 'Low-power outline';
   ui.outline.disabled = !connected || uploading || busy || cropOpen || !capabilities().outline || (!outlineActive && !packedBitmap);
   ui.stop.disabled = !connected;
-  const pointUnavailable = !connected || Boolean(latestStatus.device_running) || !capabilities().point;
+  const jobActive = Boolean(latestStatus.device_running || latestStatus.paused);
+  const pointUnavailable = !connected || jobActive || !capabilities().point;
   if (editorMode === 'point' && pointUnavailable) {
     editorMode = 'move';
     updateEditorUI();
@@ -720,7 +721,7 @@ function updateButtons() {
   ui.pointMode.disabled = pointUnavailable || uploading || busy;
   if (!connected) ui.pointMode.title = 'Connect and verify the engraver first.';
   else if (!capabilities().point) ui.pointMode.title = 'The detected controller profile does not support absolute laser positioning.';
-  else if (latestStatus.device_running) ui.pointMode.title = 'Stop or pause the current engraving before moving the positioning laser.';
+  else if (jobActive) ui.pointMode.title = 'Stop the current engraving before moving the positioning laser.';
   else if (uploading || busy) ui.pointMode.title = 'Wait for the current command or upload to finish.';
   else ui.pointMode.title = 'Click the preview to move the idle positioning laser; artwork is optional.';
   $$('[data-action]').forEach(button => {
@@ -980,7 +981,9 @@ ui.preview.addEventListener('click', async event => {
   updateEditorUI();
   if (!await ensureOutlineStopped() || !await sendAction('point', { x, y })) {
     laserPoint = previous;
-    renderPointPreview();
+    // The mode can change while the requests are pending (e.g. Disconnect).
+    if (editorMode === 'point') renderPointPreview();
+    else renderIdlePreview();
     updateEditorUI();
   }
 });

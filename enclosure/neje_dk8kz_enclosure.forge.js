@@ -17,6 +17,10 @@ const overlap = Param.number("Frame Overlap", 6.0, {
 const clipInterference = Param.number("Clip Interference", 0.25, {
   min: 0.0, max: 0.8, step: 0.05, unit: "mm",
 });
+// Front-to-back gap between the back of the frame and the barbs.
+const barbClearance = Param.number("Barb Clearance", 0.15, {
+  min: 0.0, max: 0.6, step: 0.05, unit: "mm",
+});
 const clipBeam = Param.number("Clip Beam Thickness", 1.3, {
   min: 0.8, max: 2.2, step: 0.1, unit: "mm",
 });
@@ -25,16 +29,16 @@ const clipWidth = Param.number("Clip Width", 12.0, {
 });
 
 const frontOpeningW = Param.number("Front Opening Width", 112.0, {
-  min: 90.0, max: 135.0, step: 0.5, unit: "mm",
+  min: 90.0, max: 135.0, step: 0.05, unit: "mm",
 });
 const frontOpeningH = Param.number("Front Opening Height", 132.0, {
-  min: 105.0, max: 155.0, step: 0.5, unit: "mm",
+  min: 105.0, max: 155.0, step: 0.05, unit: "mm",
 });
 const sideOpeningW = Param.number("Side Opening Width", 91.0, {
-  min: 70.0, max: 115.0, step: 0.5, unit: "mm",
+  min: 70.0, max: 115.0, step: 0.05, unit: "mm",
 });
 const sideOpeningH = Param.number("Side Opening Height", 126.0, {
-  min: 100.0, max: 150.0, step: 0.5, unit: "mm",
+  min: 100.0, max: 150.0, step: 0.05, unit: "mm",
 });
 
 const frontStyle = Param.choice(
@@ -59,10 +63,16 @@ const outputPart = Param.choice(
   ["all", "front only", "left only", "right only"]
 );
 
+const barbHeight = 1.1;
+// Gap between the tongue bodies and the edge of the opening.
+const tongueInset = 0.15;
+// Smallest solid border to leave between the window and the tongues/opening.
+const minWindowBorder = 3.0;
+
 function snapTongues(openingW, openingH, count) {
-  const tongueDepth = frameThickness + 2.0;
-  const barbHeight = 1.1;
-  const bodyY = openingH / 2 - clipBeam / 2 - 0.15;
+  // The underside of the barb catches just behind the back of the frame.
+  const tongueDepth = frameThickness + barbClearance + barbHeight;
+  const bodyY = openingH / 2 - clipBeam / 2 - tongueInset;
   const barbY = openingH / 2 - clipBeam / 2 + clipInterference / 2;
   const xs = count === 1
     ? [0]
@@ -105,12 +115,25 @@ function pullTab(outerH) {
   return difference(tab, fingerSlot);
 }
 
+function checkWindowFits() {
+  const maxW = frontOpeningW - 2 * minWindowBorder;
+  const maxH = frontOpeningH - 2 * (tongueInset + clipBeam + minWindowBorder);
+  if (windowW > maxW || windowH > maxH) {
+    throw new Error(
+      `Window ${windowW} x ${windowH} mm is too large for this front panel: ` +
+      `the maximum is ${maxW.toFixed(2)} x ${maxH.toFixed(2)} mm. ` +
+      "Reduce Window Width/Height."
+    );
+  }
+}
+
 function makeFront() {
   const outerW = frontOpeningW + 2 * overlap;
   const outerH = frontOpeningH + 2 * overlap;
   let plate = roundedRect(outerW, outerH, 7).extrude(panelThickness);
 
   if (frontStyle === "laser-window opening") {
+    checkWindowFits();
     const cut = roundedRect(windowW, windowH, 5)
       .extrude(panelThickness + 2)
       .translate(0, 0, -1);
