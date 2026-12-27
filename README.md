@@ -182,6 +182,9 @@ serial transport. They also replay 274 command sequences recorded from the
 hardware-verified Python version and require identical bytes, order, and pauses.
 No engraver is needed.
 
+`npm run compare` runs the original Python software and this version side by side
+on an emulated engraver. See [emulator/README.md](emulator/README.md).
+
 ## Research basis
 
 - [NEJE's DK-8-KZ driver page](https://neje.club/help/installDriver.htm) says the

@@ -12,6 +12,7 @@ npm run dev                                   # Vite dev server on localhost (We
 npm test                                      # all tests; no hardware needed
 npx vitest run tests/controller.test.ts       # one file
 npx vitest run -t "Stop during an upload"     # one test by name
+npm run compare                               # old Python version vs this one, on an emulated engraver
 npm run typecheck
 npm run build                                 # typecheck, then write dist/
 ```
@@ -29,7 +30,9 @@ npm run build                                 # typecheck, then write dist/
 
 ### Parity with the Python version
 
-This app replaced a Python one that was verified on a real engraver. `tests/fixtures/python-traces.json` records what that version sent for 274 scenarios, including pauses and baud changes, and `tests/python_traces.test.ts` replays them. The Python code is gone, so the fixture cannot be regenerated. A failure there means the bytes or timing sent to hardware changed; edit the fixture only for a deliberate, hardware-tested change.
+This app replaced a Python one that was verified on a real engraver. `tests/fixtures/python-traces.json` records what that version sent for 274 scenarios, including pauses and baud changes, and `tests/python_traces.test.ts` replays them. A failure there means the bytes or timing sent to hardware changed; edit the fixture only for a deliberate, hardware-tested change.
+
+`emulator/` goes further: it runs the Python version from git history (`OLD_VERSION`) and this app through the same sessions on a virtual engraver, both at command level and by clicking through both pages in Chrome. It needs Python, Chrome and full git history. Any difference fails unless `emulator/scenarios.ts` lists it with a reason; check whether a new one is a bug before listing it. `emulator/machine.ts` must not import from `src/`, or shared mistakes would cancel out.
 
 ### Web Serial timing
 
