@@ -152,7 +152,8 @@ export class WebSerialTransport implements Transport {
       // queued. Wait out the time on the wire, so that reply windows start when
       // the controller has the data and Stop never queues behind an upload.
       const wireMs = chunk.length * BITS_PER_BYTE * 1000 / this.baudRate;
-      await this.sleep(Math.ceil(started + wireMs + paceMs - performance.now()));
+      // Not rounded up: at 3 ms a byte, that would make uploads a quarter slower.
+      await this.sleep(started + wireMs + paceMs - performance.now());
       sent += chunk.length;
       if (!paceMs || sent % 32 === 0 || sent === total) progress?.(sent, total);
     }
