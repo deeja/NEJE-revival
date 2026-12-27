@@ -1,7 +1,8 @@
 // Drives the old and new pages in Chrome with the same clicks, and compares
 // what the user sees and every byte the engraver receives.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -36,7 +37,12 @@ beforeAll(async () => {
   ]);
   driver = (Array.isArray(bundle) ? bundle[0] : bundle as any).output[0].code;
 });
-afterAll(() => rmSync(work, { recursive: true, force: true, maxRetries: 5 }));
+afterAll(async () => {
+  // Chrome's helper processes can outlive it briefly and still write here. A
+  // leftover temporary directory says nothing about the comparison.
+  await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    .catch(error => console.warn(`could not remove ${work}: ${error.message}`));
+});
 
 /** Put the driver ahead of the page's own scripts. */
 function addDriver(file: string, settings: object): string {
@@ -44,14 +50,18 @@ function addDriver(file: string, settings: object): string {
     .replace('<head>', () => `<head><script>const DRIVER = ${JSON.stringify(settings)};\n${driver}</script>`);
 }
 
-function openInChrome(url: string): () => void {
+function openInChrome(url: string): () => Promise<void> {
   const profile = mkdtempSync(join(work, 'chrome-'));
   const chrome = spawn(CHROME, [
     '--headless=new', '--no-first-run', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
     '--window-size=1280,1500', `--user-data-dir=${profile}`, url,
   ], { stdio: 'ignore' });
   chrome.on('error', error => { throw new Error(`could not start Chrome (set CHROME to its path): ${error.message}`); });
-  return () => chrome.kill('SIGKILL');
+  const exited = new Promise<void>(resolve => { chrome.on('exit', () => resolve()); });
+  return async () => {
+    chrome.kill('SIGKILL');
+    await exited;
+  };
 }
 
 async function runPage(version: 'old' | 'new', board: Board, protocol: string) {
@@ -76,7 +86,7 @@ async function runPage(version: 'old' | 'new', board: Board, protocol: string) {
   const settings = { version, board, protocol, reportTo: address };
   const page = version === 'new' ? addDriver(join(work, 'dist', 'index.html'), settings) : '';
 
-  let closeChrome = () => {};
+  let closeChrome = async () => {};
   let old: OldSoftware | undefined;
   try {
     if (version === 'new') {
@@ -92,7 +102,7 @@ async function runPage(version: 'old' | 'new', board: Board, protocol: string) {
     const report = await reported;
     return { ...report, events: machine.events.map(event => event.text), received: machine.received };
   } finally {
-    closeChrome();
+    await closeChrome();
     old?.close();
     server.close();
   }
