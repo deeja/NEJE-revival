@@ -6,12 +6,12 @@
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="data:,">
   <title>NEJE Revival</title>
-  <link rel="stylesheet" href="/styles.css?v=20260822.5">
+  <link rel="stylesheet" href="/src/styles.css">
 </head>
 <body>
   <header>
     <div>
-      <p class="eyebrow">DK-8-KZ local controller</p>
+      <p class="eyebrow">DK-8-KZ browser controller</p>
       <h1>NEJE Revival</h1>
     </div>
     <div id="connectionBadge" class="badge offline">Disconnected</div>
@@ -21,11 +21,11 @@
     <aside>
       <section class="panel">
         <h2>1 · Connect</h2>
-        <label for="serialPort">Serial port</label>
-        <div class="row">
-          <select id="serialPort"></select>
-          <button id="refreshPorts" class="secondary" title="Refresh ports">↻</button>
-        </div>
+        <p id="unsupported" class="power-warning" hidden></p>
+        <label for="serialPort">Serial device</label>
+        <select id="serialPort"><option value="">No device chosen yet</option></select>
+        <button id="choosePort" class="secondary text-source-button" type="button">Choose device…</button>
+        <label class="check"><input id="showAllPorts" type="checkbox"> Show devices without a CH340 chip</label>
 
         <label for="protocol">Firmware protocol</label>
         <select id="protocol">
@@ -238,8 +238,7 @@
     </div>
   </dialog>
 
-  <footer>Runs only on this computer at localhost. No image or device data leaves the machine.</footer>
-  <script src="/image_processing.js?v=20260822.5"></script>
-  <script src="/app.js?v=20261227.1"></script>
+  <footer>Runs entirely in this browser. Images and device data are never uploaded.</footer>
+  <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
