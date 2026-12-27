@@ -1,16 +1,20 @@
 # NEJE Revival
 
-A local, cross-platform controller for discontinued **NEJE DK-8-KZ** laser
-engravers. It replaces the unsupported vendor GUI with a small Python service
-and a browser interface that runs entirely on your computer.
+A browser-based controller for discontinued **NEJE DK-8-KZ** laser engravers. It
+replaces the unsupported vendor GUI with a static web page that talks to the
+engraver directly over USB, using the browser's Web Serial API. There is nothing
+to install and no server behind it.
 
-> **Current status:** connection, mode-4 detection, movement, click-to-position,
-> outline, retained-image upload, pause/resume, and engraving are verified on
-> the owner's DK-8-KZ.
+> **Current status:** the Web Serial version has **not yet been tested on a real
+> engraver**. It sends the same commands as the earlier Python version, whose
+> connection, mode-4 detection, movement, click-to-position, outline,
+> retained-image upload, pause/resume, and engraving were verified on the
+> owner's DK-8-KZ. That version is in this repository's git history.
 
 ## What it supports
 
-- macOS, Windows, and Linux through the engraver's CH340 USB-serial interface
+- Chrome and Edge on macOS, Windows, and Linux, through the engraver's CH340
+  USB-serial interface
 - Auto-detection across the official DK-8-KZ v4.0/v4.2 profiles, plus four
   alternative community-documented protocols
 - PNG, JPEG, WebP, and BMP input (decoded locally by the browser)
@@ -30,37 +34,39 @@ and a browser interface that runs entirely on your computer.
 - Mode-dependent official work grids, the mode-4 576 × 552 fixed framebuffer,
   512 × 512 classic bitmaps, and 490 × 490 later KZ bitmaps
 
-The app binds to `127.0.0.1` by default. Images are processed in the browser and
-are never sent to an internet service.
+Images are processed in the browser and are never uploaded.
 
-## Install and run
+## Open the app
 
-Python 3.10 or newer is required.
+Once GitHub Pages is enabled for this repository, the app is at
+<https://deeja.github.io/NEJE-revival/>.
 
-### macOS or Linux
+Connecting to the engraver needs a desktop browser with Web Serial, such as
+Chrome or Edge. Safari does not support it. Other browsers can still prepare and
+preview artwork.
+
+Press **Connect** and pick the engraver in the browser's device list. The browser
+may remember that choice; if it does not, **Connect** opens the list again. If the
+engraver is not listed, turn on
+**Show devices without a CH340 chip** and try again.
+
+Keep the page open until an upload finishes. Engraving then continues on the
+engraver even if the page closes, but reopen it to use Pause or Stop. The engraver
+does not report when a job ends, so after reconnecting the app may ask you to
+press **Stop** before positioning.
+
+### Run it locally
+
+[Node.js](https://nodejs.org/) 20.19+ or 22.12+ is required.
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m neje_control.server
+npm ci
+npm run dev
 ```
 
-On macOS, you can instead double-click **Launch NEJE Revival.command**. The
-launcher creates `.venv` and installs the serial dependency on its first run,
-then opens the interface. Keep its Terminal window open while using the
-engraver. macOS may require right-clicking the launcher and choosing **Open**
-the first time because a GitHub checkout is not Apple-notarized.
-
-### Windows PowerShell
-
-```powershell
-py -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m neje_control.server
-```
-
-The app opens [http://127.0.0.1:8765/](http://127.0.0.1:8765/) automatically.
-Stop it with `Ctrl-C` in the terminal.
+Browsers allow Web Serial only on HTTPS or `localhost` pages, so opening
+`index.html` as a file does not work. `npm run build` writes a self-contained copy
+to `dist/` that any HTTPS static host can serve.
 
 Modern macOS and Linux usually include a CH340 driver. Windows normally obtains
 it through Windows Update. The official NEJE instructions identify this model as
@@ -86,7 +92,7 @@ fire.
    flammable clutter, and keep the top power switch within immediate reach.
 2. Turn on the engraver and connect its USB data cable. On this machine the
    low-power positioning laser is illuminated whenever the engraver is on. A
-   CH340 port is marked “likely NEJE.”
+   CH340 device is marked “likely NEJE.”
 3. Select **DK-8-KZ official (auto-detect)**. The app accepts only the exact mode
    signatures decoded by the original software, then selects that mode's work
    grid.
@@ -153,7 +159,7 @@ do not get presets; increasing exposure is not a safe substitute for absorption.
 
 If connection or movement fails, please provide:
 
-- The port name shown by the app and whether it was marked “likely NEJE”
+- The device name shown by the app and whether it was marked “likely NEJE”
 - The selected protocol and the exact status/error text
 - The full handshake bytes and detected machine mode
 - What **Home**, **Center**, and one brief jog command did
@@ -167,16 +173,17 @@ and positioning controls are safer discriminators.
 ## Tests
 
 ```sh
-python3 -m unittest discover -s tests -v
+npm test            # unit tests
+npm run typecheck
 ```
 
-The tests verify bitmap validation, classic BMP construction, KZ serpentine row
-encoding, command packets, centering, job order, the server-side safety gate,
-and browser image-processing algorithms. Run the JavaScript checks with:
+The tests cover bitmap encoding, image processing, the safety rules, and the
+serial transport. They also replay 274 command sequences recorded from the
+hardware-verified Python version and require identical bytes, order, and pauses.
+No engraver is needed.
 
-```sh
-node tests/test_image_processing.js
-```
+`npm run compare` runs the original Python software and this version side by side
+on an emulated engraver. See [emulator/README.md](emulator/README.md).
 
 ## Research basis
 

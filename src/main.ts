@@ -1,40 +1,77 @@
-const $ = (selector) => document.querySelector(selector);
-const $$ = (selector) => [...document.querySelectorAll(selector)];
+import type { ActiveJob, JobRequest, Status } from './controller';
+import { Controller } from './controller';
+import { buildBurnMask, textBlockGeometry, transformGeometry, type TextAlignment } from './image_processing';
+import { PROTOCOL_INFO, type ActionParameters, type ProtocolInfo, type ProtocolName } from './protocols';
+import { CH340_VENDOR_ID, isLikelyNeje, WebSerialTransport } from './transport';
+
+function $<T extends HTMLElement = HTMLElement>(selector: string): T {
+  const element = document.querySelector<T>(selector);
+  if (!element) throw new Error(`missing page element ${selector}`);
+  return element;
+}
+
+function context2d(canvas: HTMLCanvasElement, options?: CanvasRenderingContext2DSettings): CanvasRenderingContext2D {
+  const context = canvas.getContext('2d', options);
+  if (!context) throw new Error('This browser could not create a drawing canvas.');
+  return context;
+}
+
+type EditorMode = 'move' | 'crop' | 'point';
+type SourceKind = 'image' | 'text';
+interface Point { x: number; y: number }
+interface CanvasPoint extends Point { hitRadius: number }
+interface CropEdges { left: number; right: number; top: number; bottom: number }
+interface CropSelection { x1: number; y1: number; x2: number; y2: number }
+interface CropEditor {
+  imageX: number;
+  imageY: number;
+  displayWidth: number;
+  displayHeight: number;
+  selection: CropEdges;
+}
+interface PointerDrag { kind: string; pointerId: number; startX: number; startY: number }
+interface ArtworkDrag extends PointerDrag { left: number; top: number; width: number; height: number }
+interface CropDrag extends PointerDrag { selection: CropSelection }
+interface TextSettings { content: string; font: string; align: TextAlignment; bold: boolean; italic: boolean }
+type PackedBitmap = Pick<JobRequest, 'width' | 'height' | 'pixels'> & { left: number; top: number };
 
 const ui = {
-  port: $('#serialPort'), protocol: $('#protocol'), protocolHelp: $('#protocolHelp'),
+  port: $<HTMLSelectElement>('#serialPort'), protocol: $<HTMLSelectElement>('#protocol'), protocolHelp: $('#protocolHelp'),
   detectedProtocol: $('#detectedProtocol'),
-  connect: $('#connect'), disconnect: $('#disconnect'), badge: $('#connectionBadge'),
-  imageFile: $('#imageFile'), renderMode: $('#renderMode'), renderModeHelp: $('#renderModeHelp'),
-  openTextDialog: $('#openTextDialog'), textDialog: $('#textDialog'), closeTextDialog: $('#closeTextDialog'),
-  textContent: $('#textContent'), textFont: $('#textFont'), textAlign: $('#textAlign'),
-  textBold: $('#textBold'), textItalic: $('#textItalic'), textPreview: $('#textPreview'),
+  choosePort: $<HTMLButtonElement>('#choosePort'), showAllPorts: $<HTMLInputElement>('#showAllPorts'), unsupported: $('#unsupported'),
+  connect: $<HTMLButtonElement>('#connect'), disconnect: $<HTMLButtonElement>('#disconnect'), badge: $('#connectionBadge'),
+  imageFile: $<HTMLInputElement>('#imageFile'), renderMode: $<HTMLSelectElement>('#renderMode'), renderModeHelp: $('#renderModeHelp'),
+  openTextDialog: $<HTMLButtonElement>('#openTextDialog'), textDialog: $<HTMLDialogElement>('#textDialog'), closeTextDialog: $<HTMLButtonElement>('#closeTextDialog'),
+  textContent: $<HTMLTextAreaElement>('#textContent'), textFont: $<HTMLSelectElement>('#textFont'), textAlign: $<HTMLSelectElement>('#textAlign'),
+  textBold: $<HTMLInputElement>('#textBold'), textItalic: $<HTMLInputElement>('#textItalic'), textPreview: $<HTMLCanvasElement>('#textPreview'),
   emptyTextPreview: $('#emptyTextPreview'), textReplaceNote: $('#textReplaceNote'),
-  textDialogError: $('#textDialogError'), cancelText: $('#cancelText'), createText: $('#createText'),
-  toneLabel: $('#toneLabel'), threshold: $('#threshold'), thresholdValue: $('#thresholdValue'),
-  invert: $('#invert'), imageInfo: $('#imageInfo'), preview: $('#previewCanvas'),
-  rotateLeft: $('#rotateLeft'), rotateRight: $('#rotateRight'),
-  flipHorizontal: $('#flipHorizontal'), flipVertical: $('#flipVertical'),
-  transformState: $('#transformState'), resetCrop: $('#resetCrop'), lockAspect: $('#lockAspect'),
-  moveTool: $('#moveTool'), cropTool: $('#cropTool'), applyCrop: $('#applyCrop'),
-  cancelCrop: $('#cancelCrop'), cropActions: $('#cropActions'), editorHelp: $('#editorHelp'),
-  advancedEnabled: $('#advancedEnabled'), advancedControls: $('#advancedControls'),
-  brightness: $('#brightness'), brightnessValue: $('#brightnessValue'),
-  contrast: $('#contrast'), contrastValue: $('#contrastValue'),
-  gamma: $('#gamma'), gammaValue: $('#gammaValue'), sharpen: $('#sharpen'), sharpenValue: $('#sharpenValue'),
-  ditherAlgorithm: $('#ditherAlgorithm'), resetAdvanced: $('#resetAdvanced'),
-  emptyPreview: $('#emptyPreview'), dimensions: $('#dimensions'), burnTime: $('#burnTime'),
-  pointMode: $('#pointMode'),
+  textDialogError: $('#textDialogError'), cancelText: $<HTMLButtonElement>('#cancelText'), createText: $<HTMLButtonElement>('#createText'),
+  toneLabel: $('#toneLabel'), threshold: $<HTMLInputElement>('#threshold'), thresholdValue: $('#thresholdValue'),
+  invert: $<HTMLInputElement>('#invert'), imageInfo: $('#imageInfo'), preview: $<HTMLCanvasElement>('#previewCanvas'),
+  rotateLeft: $<HTMLButtonElement>('#rotateLeft'), rotateRight: $<HTMLButtonElement>('#rotateRight'),
+  flipHorizontal: $<HTMLButtonElement>('#flipHorizontal'), flipVertical: $<HTMLButtonElement>('#flipVertical'),
+  transformState: $('#transformState'), resetCrop: $<HTMLButtonElement>('#resetCrop'), lockAspect: $<HTMLInputElement>('#lockAspect'),
+  moveTool: $<HTMLButtonElement>('#moveTool'), cropTool: $<HTMLButtonElement>('#cropTool'), applyCrop: $<HTMLButtonElement>('#applyCrop'),
+  cancelCrop: $<HTMLButtonElement>('#cancelCrop'), cropActions: $('#cropActions'), editorHelp: $('#editorHelp'),
+  advancedEnabled: $<HTMLInputElement>('#advancedEnabled'), advancedControls: $('#advancedControls'),
+  brightness: $<HTMLInputElement>('#brightness'), brightnessValue: $('#brightnessValue'),
+  contrast: $<HTMLInputElement>('#contrast'), contrastValue: $('#contrastValue'),
+  gamma: $<HTMLInputElement>('#gamma'), gammaValue: $('#gammaValue'), sharpen: $<HTMLInputElement>('#sharpen'), sharpenValue: $('#sharpenValue'),
+  ditherAlgorithm: $<HTMLSelectElement>('#ditherAlgorithm'), resetAdvanced: $<HTMLButtonElement>('#resetAdvanced'),
+  emptyPreview: $('#emptyPreview'), dimensions: $('#dimensions'), burnTime: $<HTMLInputElement>('#burnTime'),
+  pointMode: $<HTMLButtonElement>('#pointMode'),
   controlHeading: $('#controlHeading'),
   controlHint: $('#controlHint'),
-  materialPreset: $('#materialPreset'), presetHelp: $('#presetHelp'),
-  burnTimeValue: $('#burnTimeValue'), power: $('#power'), powerValue: $('#powerValue'),
-  powerControls: $('#powerControls'), safety: $('#safetyAck'), outline: $('#outline'),
-  start: $('#start'), stop: $('#stop'), phase: $('#phase'), error: $('#error'),
-  progress: $('#progress'), statusDetail: $('#statusDetail'),
+  materialPreset: $<HTMLSelectElement>('#materialPreset'), presetHelp: $('#presetHelp'),
+  burnTimeValue: $('#burnTimeValue'), power: $<HTMLInputElement>('#power'), powerValue: $('#powerValue'),
+  powerControls: $('#powerControls'), safety: $<HTMLInputElement>('#safetyAck'), outline: $<HTMLButtonElement>('#outline'),
+  start: $<HTMLButtonElement>('#start'), stop: $<HTMLButtonElement>('#stop'), phase: $('#phase'), error: $('#error'),
+  progress: $<HTMLProgressElement>('#progress'), statusDetail: $('#statusDetail'),
 };
 
-const protocolDescriptions = {
+const actionButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-action]')];
+
+const protocolDescriptions: Record<ProtocolName, string> = {
   'dk8-official': 'Official DK-8-KZ v4.0/v4.2 protocol. The status reply selects the matching command path and work grid.',
   'extended-kz': 'Later KZ3000-style framed protocol. This is not the protocol reported by your connected DK-8-KZ.',
   'classic-v3': 'Try this first for older 512 × 512 controllers when the framed protocol gives no response.',
@@ -42,45 +79,71 @@ const protocolDescriptions = {
   'classic-v1': 'Earliest one-byte command set. Use for the oldest DK-8-KZ boards.',
 };
 
-const protocolProfiles = {
-  'dk8-official': { max_width: 550, max_height: 550, power: false, placement: false, jog: true, point: true, home: false, center: false, pause: true, engrave: false, prepare: false },
-  'extended-kz': { max_width: 490, max_height: 490, power: true, placement: true, jog: false, home: false, center: false, pause: true },
-  'classic-v3': { max_width: 512, max_height: 512, power: false, placement: false, jog: true, home: true, center: true, pause: true },
-  'classic-v2': { max_width: 512, max_height: 512, power: false, placement: false, jog: true, home: true, center: true, pause: true },
-  'classic-v1': { max_width: 512, max_height: 512, power: false, placement: false, jog: true, home: true, center: true, pause: true },
+// Used before connecting. The DK-8-KZ entry stays conservative until the
+// controller identifies itself, then takes on the detected profile.
+const protocolProfiles: Record<ProtocolName, ProtocolInfo> = {
+  ...PROTOCOL_INFO,
+  'dk8-official': { ...PROTOCOL_INFO['dk8-official'], placement: false, home: false, center: false },
+  'extended-kz': { ...PROTOCOL_INFO['extended-kz'], placement: true },
 };
 
-let sourceImage = null;
-let sourceKind = null;
-let packedBitmap = null;
-let preparedImageData = null;
-let latestStatus = { connected: false };
+const JOB_STORAGE_KEY = 'neje-active-job';
+
+function saveActiveJob(job: ActiveJob): void {
+  try {
+    if (job) localStorage.setItem(JOB_STORAGE_KEY, job);
+    else localStorage.removeItem(JOB_STORAGE_KEY);
+  } catch { /* Storage can be blocked; the job is then forgotten on reload. */ }
+}
+
+function loadActiveJob(): ActiveJob {
+  try {
+    const job = localStorage.getItem(JOB_STORAGE_KEY);
+    return job === 'running' || job === 'paused' ? job : null;
+  } catch { return null; }
+}
+
+const controller = new Controller<SerialPort>(
+  (port, onLost) => WebSerialTransport.open(port, onLost),
+  { load: loadActiveJob, save: saveActiveJob },
+  status => renderStatus(status),
+);
+
+let sourceImage: HTMLImageElement | null = null;
+let sourceKind: SourceKind | null = null;
+let packedBitmap: PackedBitmap | null = null;
+let preparedImageData: ImageData | null = null;
+let latestStatus: Status = controller.status();
+let knownPorts: SerialPort[] = [];
 let rebuilding = 0;
 let sizeKey = '';
 let imageRevision = 0;
-let actionPending = false;
+let pendingActions = 0;
+// Counts Stop presses, so a multi-step command can notice one and give up.
+let stopCount = 0;
 let preparePending = false;
 let preparedKey = '';
 let connectPending = false;
-let editorMode = 'move';
-let laserPoint = null;
+let editorMode: EditorMode = 'move';
+let laserPoint: Point | null = null;
 let outlineActive = false;
 let outlineStateKnown = false;
 let errorVisibleUntil = 0;
 let rotation = 0;
 let flipX = false;
 let flipY = false;
-let cropEdges = { left: 0, right: 0, top: 0, bottom: 0 };
-let cropDraft = null;
-let cropEditor = null;
-let pointerDrag = null;
-let artworkWidth = null;
-let artworkHeight = null;
-let artworkLeft = null;
-let artworkTop = null;
+let cropEdges: CropEdges = { left: 0, right: 0, top: 0, bottom: 0 };
+let cropDraft: CropSelection | null = null;
+let cropEditor: CropEditor | null = null;
+let artworkDrag: ArtworkDrag | null = null;
+let cropDrag: CropDrag | null = null;
+let artworkWidth = 0;
+let artworkHeight = 0;
+let artworkLeft = 0;
+let artworkTop = 0;
 let applyingPreset = false;
 let textPreviewToken = 0;
-let textSettings = {
+let textSettings: TextSettings = {
   content: '',
   font: 'Arial, Helvetica, sans-serif',
   align: 'center',
@@ -89,7 +152,7 @@ let textSettings = {
 };
 const ERROR_DISPLAY_MS = 20000;
 
-const materialPresets = {
+const materialPresets: Record<string, { burnTime: number; power: number }> = {
   paper: { burnTime: 6, power: 15 },
   'gray-cardboard': { burnTime: 10, power: 20 },
   basswood: { burnTime: 15, power: 30 },
@@ -98,18 +161,16 @@ const materialPresets = {
   'black-acrylic': { burnTime: 4, power: 10 },
 };
 
-async function api(path, options = {}) {
-  const response = await fetch(path, {
-    ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
-  return data;
+function protocolName(): ProtocolName {
+  return ui.protocol.value as ProtocolName;
 }
 
-function showError(error) {
-  ui.error.textContent = error?.message || String(error);
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function showError(error: unknown) {
+  ui.error.textContent = errorMessage(error);
   errorVisibleUntil = Date.now() + ERROR_DISPLAY_MS;
 }
 
@@ -118,28 +179,57 @@ function clearError() {
   errorVisibleUntil = 0;
 }
 
-async function refreshPorts() {
+function portLabel(port: SerialPort, index: number): string {
+  const info = port.getInfo();
+  const id = info.usbVendorId === undefined
+    ? 'Serial device'
+    : `USB ${[info.usbVendorId, info.usbProductId ?? 0].map(value => value.toString(16).padStart(4, '0')).join(':')}`;
+  return `${index + 1} · ${id}${isLikelyNeje(info) ? ' · likely NEJE/CH340' : ''}`;
+}
+
+/** List the ports the user has already allowed; the browser reveals no others. */
+async function refreshPorts(preferred: SerialPort | null = selectedPort()) {
+  if (!navigator.serial) return;
   try {
-    const { ports } = await api('/api/ports');
-    const previous = ui.port.value;
+    const ports = await navigator.serial.getPorts();
+    ports.sort((a, b) => Number(isLikelyNeje(b.getInfo())) - Number(isLikelyNeje(a.getInfo())));
+    knownPorts = ports;
     ui.port.innerHTML = '';
-    if (!ports.length) {
-      ui.port.add(new Option('No serial devices found', ''));
-    } else {
-      ports.sort((a, b) => Number(b.likely_neje) - Number(a.likely_neje));
-      for (const port of ports) {
-        const marker = port.likely_neje ? ' · likely NEJE/CH340' : '';
-        ui.port.add(new Option(`${port.device} · ${port.description}${marker}`, port.device));
-      }
-      if ([...ui.port.options].some(option => option.value === previous)) ui.port.value = previous;
-    }
+    if (!ports.length) ui.port.add(new Option('No device chosen yet', ''));
+    ports.forEach((port, index) => ui.port.add(new Option(portLabel(port, index), String(index))));
+    if (preferred && ports.includes(preferred)) ui.port.value = String(ports.indexOf(preferred));
   } catch (error) { showError(error); }
+  updateButtons();
+}
+
+function selectedPort(): SerialPort | null {
+  return ui.port.value === '' ? null : knownPorts[Number(ui.port.value)] ?? null;
+}
+
+/**
+ * Open the browser's device picker. It only appears in direct response to a
+ * click, so call this before awaiting anything else in a click handler.
+ */
+async function choosePort(): Promise<SerialPort | null> {
+  if (!navigator.serial) return null;
+  clearError();
+  try {
+    const port = await navigator.serial.requestPort(
+      ui.showAllPorts.checked ? {} : { filters: [{ usbVendorId: CH340_VENDOR_ID }] },
+    );
+    await refreshPorts(port);
+    return port;
+  } catch (error) {
+    // Closing the picker without choosing is not a failure.
+    if (!(error instanceof DOMException && error.name === 'NotFoundError')) showError(error);
+    return null;
+  }
 }
 
 function updateProtocolUI() {
-  const profile = protocolProfiles[ui.protocol.value];
+  const profile = protocolProfiles[protocolName()];
   const classic = !profile.placement;
-  ui.protocolHelp.textContent = protocolDescriptions[ui.protocol.value];
+  ui.protocolHelp.textContent = protocolDescriptions[protocolName()];
   ui.powerControls.hidden = !profile.power;
   ui.controlHeading.textContent = profile.placement ? 'Artwork positioning' : 'Machine controls';
   ui.controlHint.textContent = ui.protocol.value === 'dk8-official'
@@ -202,20 +292,20 @@ function updateTransformState() {
   ui.transformState.textContent = parts.length ? parts.join(' · ') : 'No rotation or flip';
 }
 
-function transformedSourceCanvas(edges = cropEdges) {
-  const geometry = NEJEImage.transformGeometry(sourceImage.naturalWidth, sourceImage.naturalHeight, {
+function transformedSourceCanvas(source: HTMLImageElement, edges = cropEdges) {
+  const geometry = transformGeometry(source.naturalWidth, source.naturalHeight, {
     left: edges.left, right: edges.right, top: edges.top, bottom: edges.bottom,
   }, rotation);
   const { sx, sy, cropWidth, cropHeight } = geometry;
   const cropped = document.createElement('canvas');
   cropped.width = cropWidth;
   cropped.height = cropHeight;
-  cropped.getContext('2d').drawImage(sourceImage, sx, sy, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+  context2d(cropped).drawImage(source, sx, sy, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
 
   const result = document.createElement('canvas');
   result.width = geometry.width;
   result.height = geometry.height;
-  const ctx = result.getContext('2d');
+  const ctx = context2d(result);
   ctx.translate(result.width / 2, result.height / 2);
   ctx.rotate(geometry.rotation * Math.PI / 180);
   ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
@@ -223,7 +313,7 @@ function transformedSourceCanvas(edges = cropEdges) {
   return result;
 }
 
-function installArtworkSource(image, kind) {
+function installArtworkSource(image: HTMLImageElement, kind: SourceKind) {
   sourceImage = image;
   sourceKind = kind;
   rotation = 0;
@@ -245,17 +335,17 @@ function installArtworkSource(image, kind) {
   rebuildPreview();
 }
 
-function readTextSettings() {
+function readTextSettings(): TextSettings {
   return {
     content: ui.textContent.value.replace(/\r/g, ''),
     font: ui.textFont.value,
-    align: ui.textAlign.value,
+    align: ui.textAlign.value as TextAlignment,
     bold: ui.textBold.checked,
     italic: ui.textItalic.checked,
   };
 }
 
-function textLines(content) {
+function textLines(content: string): string[] {
   const lines = content.split('\n');
   while (lines.length && !lines[0].trim()) lines.shift();
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
@@ -265,17 +355,17 @@ function textLines(content) {
   return lines;
 }
 
-function textFont(settings, size) {
+function textFont(settings: TextSettings, size: number): string {
   return `${settings.italic ? 'italic ' : ''}${settings.bold ? '700 ' : '400 '}${size}px ${settings.font}`;
 }
 
-function createTextCanvas(settings, { fontSize = 128, maximum = 4096, padding = 48 } = {}) {
+function createTextCanvas(settings: TextSettings, { fontSize = 128, maximum = 4096, padding = 48 } = {}) {
   const lines = textLines(settings.content);
-  const measure = document.createElement('canvas').getContext('2d');
-  const geometryAt = size => {
+  const measure = context2d(document.createElement('canvas'));
+  const geometryAt = (size: number) => {
     measure.font = textFont(settings, size);
     const widths = lines.map(line => measure.measureText(line || ' ').width);
-    return NEJEImage.textBlockGeometry(widths, size, 1.22, padding, settings.align);
+    return textBlockGeometry(widths, size, 1.22, padding, settings.align);
   };
   let size = fontSize;
   let geometry = geometryAt(size);
@@ -290,7 +380,7 @@ function createTextCanvas(settings, { fontSize = 128, maximum = 4096, padding = 
   const canvas = document.createElement('canvas');
   canvas.width = geometry.width;
   canvas.height = geometry.height;
-  const ctx = canvas.getContext('2d');
+  const ctx = context2d(canvas);
   ctx.fillStyle = 'white';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = 'black';
@@ -310,14 +400,14 @@ function updateTextPreview() {
       const preview = createTextCanvas(readTextSettings(), { fontSize: 72, maximum: 1200, padding: 28 });
       ui.textPreview.width = preview.width;
       ui.textPreview.height = preview.height;
-      ui.textPreview.getContext('2d').drawImage(preview, 0, 0);
+      context2d(ui.textPreview).drawImage(preview, 0, 0);
       ui.textPreview.style.display = 'block';
       ui.emptyTextPreview.hidden = true;
       ui.createText.disabled = false;
     } catch (error) {
       ui.textPreview.style.display = 'none';
       ui.emptyTextPreview.hidden = false;
-      ui.textDialogError.textContent = error.message;
+      ui.textDialogError.textContent = errorMessage(error);
       ui.createText.disabled = true;
     }
   });
@@ -353,11 +443,11 @@ function createTextArtwork() {
     image.onerror = () => { ui.textDialogError.textContent = 'The browser could not create the text artwork.'; };
     image.src = canvas.toDataURL('image/png');
   } catch (error) {
-    ui.textDialogError.textContent = error.message;
+    ui.textDialogError.textContent = errorMessage(error);
   }
 }
 
-function setMaterialPreset(name) {
+function setMaterialPreset(name: string) {
   const preset = materialPresets[name];
   if (!preset) {
     ui.presetHelp.innerHTML = '<strong>Starting points only:</strong> test on scrap at the lowest setting. Focus, color, coatings, density, and laser age change the result. Never use PVC/vinyl, unknown plastics or coatings, or chrome-tanned leather.';
@@ -384,29 +474,20 @@ function markMaterialCustom() {
   setMaterialPreset('custom');
 }
 
-function fitDimensions(width, height, maxWidth, maxHeight) {
+function fitDimensions(width: number, height: number, maxWidth: number, maxHeight: number): [number, number] {
   const scale = Math.min(maxWidth / width, maxHeight / height);
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
 }
 
-function bytesToBase64(bytes) {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
 function resetArtworkGeometry() {
   sizeKey = '';
-  artworkWidth = null;
-  artworkHeight = null;
-  artworkLeft = null;
-  artworkTop = null;
+  artworkWidth = 0;
+  artworkHeight = 0;
+  artworkLeft = 0;
+  artworkTop = 0;
 }
 
-function clampArtwork(maximum) {
+function clampArtwork(maximum: number) {
   artworkWidth = Math.max(1, Math.min(maximum, Math.round(artworkWidth || 1)));
   artworkHeight = Math.max(1, Math.min(maximum, Math.round(artworkHeight || 1)));
   artworkLeft = Math.max(0, Math.min(maximum - artworkWidth, Math.round(artworkLeft || 0)));
@@ -415,6 +496,7 @@ function clampArtwork(maximum) {
 
 function rebuildPreview() {
   if (!sourceImage) return;
+  const source = sourceImage;
   if (editorMode === 'crop') {
     renderCropEditor();
     return;
@@ -427,13 +509,13 @@ function rebuildPreview() {
   const token = ++rebuilding;
   requestAnimationFrame(() => {
     if (token !== rebuilding || editorMode === 'crop') return;
-    const profile = protocolProfiles[ui.protocol.value];
+    const profile = protocolProfiles[protocolName()];
     const classic = ui.protocol.value.startsWith('classic-');
-    const maximum = profile.max_width;
-    const transformed = transformedSourceCanvas();
+    const maximum = profile.maxWidth;
+    const transformed = transformedSourceCanvas(source);
     const [fittedWidth, fittedHeight] = fitDimensions(transformed.width, transformed.height, maximum, maximum);
     const nextSizeKey = `${ui.protocol.value}:${maximum}:${imageRevision}`;
-    if (sizeKey !== nextSizeKey || artworkWidth === null || artworkHeight === null) {
+    if (sizeKey !== nextSizeKey || !artworkWidth || !artworkHeight) {
       artworkWidth = fittedWidth;
       artworkHeight = fittedHeight;
       artworkLeft = Math.floor((maximum - artworkWidth) / 2);
@@ -446,7 +528,7 @@ function rebuildPreview() {
     const height = classic ? maximum : artworkHeight;
     const work = document.createElement('canvas');
     work.width = width; work.height = height;
-    const ctx = work.getContext('2d', { willReadFrequently: true });
+    const ctx = context2d(work, { willReadFrequently: true });
     ctx.fillStyle = 'white'; ctx.fillRect(0, 0, width, height);
     const drawX = classic ? artworkLeft : 0;
     const drawY = classic ? artworkTop : 0;
@@ -454,7 +536,7 @@ function rebuildPreview() {
     const image = ctx.getImageData(0, 0, width, height);
     const rowBytes = Math.ceil(width / 8);
     const packed = new Uint8Array(rowBytes * height);
-    const burnMask = NEJEImage.buildBurnMask(image, width, height, {
+    const burnMask = buildBurnMask(image, width, height, {
       mode: ui.renderMode.value,
       threshold: Number(ui.threshold.value),
       inverted: ui.invert.checked,
@@ -484,7 +566,7 @@ function rebuildPreview() {
     packedBitmap = {
       width,
       height,
-      pixels: bytesToBase64(packed),
+      pixels: packed,
       left: classic ? 0 : artworkLeft,
       top: classic ? 0 : artworkTop,
     };
@@ -494,15 +576,15 @@ function rebuildPreview() {
   });
 }
 
-function drawArtworkHandles(ctx) {
-  if (editorMode !== 'move' || artworkWidth === null) return;
+function drawArtworkHandles(ctx: CanvasRenderingContext2D) {
+  if (editorMode !== 'move' || !artworkWidth) return;
   const x = artworkLeft + .5;
   const y = artworkTop + .5;
-  const handle = Math.max(7, Number(capabilities().max_width) / 70);
+  const handle = Math.max(7, Number(capabilities().maxWidth) / 70);
   ctx.save();
   ctx.strokeStyle = '#18a06d';
   ctx.fillStyle = 'white';
-  ctx.lineWidth = Math.max(2, Number(capabilities().max_width) / 275);
+  ctx.lineWidth = Math.max(2, Number(capabilities().maxWidth) / 275);
   ctx.setLineDash([8, 5]);
   ctx.strokeRect(x, y, Math.max(0, artworkWidth - 1), Math.max(0, artworkHeight - 1));
   ctx.setLineDash([]);
@@ -513,7 +595,7 @@ function drawArtworkHandles(ctx) {
   ctx.restore();
 }
 
-function drawLaserTarget(ctx, canvasSize) {
+function drawLaserTarget(ctx: CanvasRenderingContext2D, canvasSize: number) {
   if (!laserPoint) return;
   const { x, y } = laserPoint;
   ctx.save();
@@ -529,12 +611,12 @@ function drawLaserTarget(ctx, canvasSize) {
 }
 
 function renderPointCanvas() {
-  const width = Number(capabilities().max_width);
-  const height = Number(capabilities().max_height || width);
+  const width = Number(capabilities().maxWidth);
+  const height = Number(capabilities().maxHeight || width);
   if (!width || !height) return;
   ui.preview.width = width;
   ui.preview.height = height;
-  const ctx = ui.preview.getContext('2d');
+  const ctx = context2d(ui.preview);
   ctx.fillStyle = 'white';
   ctx.fillRect(0, 0, width, height);
   ctx.strokeStyle = '#d6d9d5';
@@ -571,11 +653,11 @@ function renderIdlePreview() {
 
 function renderPlacement() {
   if (!packedBitmap || !preparedImageData || editorMode === 'crop') return;
-  const profile = protocolProfiles[ui.protocol.value];
+  const profile = protocolProfiles[protocolName()];
   const classic = ui.protocol.value.startsWith('classic-');
-  const canvasSize = profile.max_width;
+  const canvasSize = profile.maxWidth;
   ui.preview.width = canvasSize; ui.preview.height = canvasSize;
-  const ctx = ui.preview.getContext('2d');
+  const ctx = context2d(ui.preview);
   ctx.fillStyle = 'white'; ctx.fillRect(0, 0, canvasSize, canvasSize);
   ctx.putImageData(preparedImageData, classic ? 0 : artworkLeft, classic ? 0 : artworkTop);
   drawArtworkHandles(ctx);
@@ -587,7 +669,7 @@ function renderPlacement() {
   ui.preview.style.display = 'block'; ui.emptyPreview.style.display = 'none';
 }
 
-function cropSelectionFromEdges() {
+function cropSelectionFromEdges(): CropSelection {
   return {
     x1: cropEdges.left / 100,
     y1: cropEdges.top / 100,
@@ -598,10 +680,10 @@ function cropSelectionFromEdges() {
 
 function renderCropEditor() {
   if (!sourceImage || editorMode !== 'crop') return;
-  const maximum = Number(protocolProfiles[ui.protocol.value].max_width);
+  const maximum = Number(protocolProfiles[protocolName()].maxWidth);
   ui.preview.width = maximum;
   ui.preview.height = maximum;
-  const ctx = ui.preview.getContext('2d');
+  const ctx = context2d(ui.preview);
   ctx.fillStyle = '#e5e6e2';
   ctx.fillRect(0, 0, maximum, maximum);
   const padding = Math.max(18, Math.round(maximum * .045));
@@ -650,10 +732,11 @@ function renderCropEditor() {
   ui.emptyPreview.style.display = 'none';
 }
 
-function setEditorMode(mode) {
+function setEditorMode(mode: EditorMode) {
   if (!sourceImage && mode === 'crop') return;
   editorMode = mode;
-  pointerDrag = null;
+  artworkDrag = null;
+  cropDrag = null;
   if (mode === 'crop') {
     cropDraft = cropSelectionFromEdges();
     renderCropEditor();
@@ -689,29 +772,32 @@ function updateEditorUI() {
   } else if (editorMode === 'crop') {
     ui.editorHelp.textContent = 'Drag the crop edges or corners on the original image; drag inside to move the selection. Apply when ready.';
   } else {
-    ui.editorHelp.textContent = latestStatus.device_running
+    ui.editorHelp.textContent = latestStatus.deviceRunning
       ? 'Drag to edit the next job; the current engraving is unchanged. Drag any corner handle to resize.'
       : 'Drag the artwork to move it. Drag any corner handle to resize it.';
   }
 }
 
-function capabilities() {
-  if (latestStatus.connected && latestStatus.protocol === ui.protocol.value) return latestStatus.protocol_info || {};
-  return protocolProfiles[ui.protocol.value] || {};
+function capabilities(): ProtocolInfo {
+  if (latestStatus.connected && latestStatus.protocol === ui.protocol.value) return latestStatus.protocolInfo ?? protocolProfiles[protocolName()];
+  return protocolProfiles[protocolName()];
 }
 
 function updateButtons() {
-  const connected = Boolean(latestStatus.connected) && !(latestStatus.protocol === 'dk8-official' && !latestStatus.verified);
-  const uploading = Boolean(latestStatus.uploading);
-  ui.connect.disabled = connected || connectPending || !ui.port.value;
-  ui.disconnect.disabled = !connected || uploading || connectPending;
-  const busy = actionPending || preparePending;
+  // An unidentified DK-8-KZ stays connected but locked.
+  const connected = latestStatus.connected && !(latestStatus.protocol === 'dk8-official' && !latestStatus.verified);
+  const uploading = latestStatus.uploading;
+  ui.connect.disabled = !navigator.serial || connected || connectPending;
+  ui.choosePort.disabled = !navigator.serial || latestStatus.connected || connectPending;
+  ui.port.disabled = latestStatus.connected || connectPending || !knownPorts.length;
+  ui.disconnect.disabled = !latestStatus.connected || uploading || connectPending;
+  const busy = pendingActions > 0 || preparePending;
   const cropOpen = editorMode === 'crop';
   ui.start.disabled = !connected || uploading || busy || cropOpen || !packedBitmap || capabilities().engrave === false;
   ui.outline.textContent = outlineActive ? 'Stop outline' : 'Low-power outline';
   ui.outline.disabled = !connected || uploading || busy || cropOpen || !capabilities().outline || (!outlineActive && !packedBitmap);
   ui.stop.disabled = !connected;
-  const jobActive = Boolean(latestStatus.device_running || latestStatus.paused);
+  const jobActive = latestStatus.deviceRunning || latestStatus.paused;
   const pointUnavailable = !connected || jobActive || !capabilities().point;
   if (editorMode === 'point' && pointUnavailable) {
     editorMode = 'move';
@@ -724,8 +810,8 @@ function updateButtons() {
   else if (jobActive) ui.pointMode.title = 'Stop the current engraving before moving the positioning laser.';
   else if (uploading || busy) ui.pointMode.title = 'Wait for the current command or upload to finish.';
   else ui.pointMode.title = 'Click the preview to move the idle positioning laser; artwork is optional.';
-  $$('[data-action]').forEach(button => {
-    const action = button.dataset.action;
+  actionButtons.forEach(button => {
+    const action = button.dataset.action ?? '';
     let allowed = connected && !uploading && !busy;
     if (['up', 'down', 'left', 'right'].includes(action)) allowed &&= Boolean(capabilities().jog);
     if (action === 'home') allowed &&= Boolean(capabilities().home);
@@ -738,7 +824,7 @@ function updateButtons() {
   updateEditorUI();
 }
 
-function renderStatus(status) {
+function renderStatus(status: Status) {
   latestStatus = status;
   if (!status.connected) {
     outlineActive = false;
@@ -746,32 +832,31 @@ function renderStatus(status) {
     preparedKey = '';
   }
   let workAreaChanged = false;
-  if (status.verified && status.protocol === 'dk8-official') {
+  if (status.verified && status.protocol === 'dk8-official' && status.protocolInfo) {
     const profile = protocolProfiles['dk8-official'];
-    workAreaChanged = profile.max_width !== status.protocol_info.max_width || profile.placement !== status.protocol_info.placement;
-    Object.assign(profile, status.protocol_info);
+    workAreaChanged = profile.maxWidth !== status.protocolInfo.maxWidth || profile.placement !== status.protocolInfo.placement;
+    Object.assign(profile, status.protocolInfo);
   }
   if (status.connected && status.protocol && ui.protocol.value !== status.protocol) {
     ui.protocol.value = status.protocol;
     updateProtocolUI();
   }
-  const mode = status.machine_mode ? ` · mode ${status.machine_mode}` : '';
+  const mode = status.machineMode ? ` · mode ${status.machineMode}` : '';
   const verification = status.verified ? 'Data link verified' : 'Connected (unverified)';
   ui.badge.textContent = status.connected ? `${verification}${mode}` : 'Disconnected';
   ui.detectedProtocol.hidden = !(status.verified && status.protocol === 'dk8-official');
   ui.detectedProtocol.textContent = status.verified
-    ? `Detected ${status.protocol_info?.label || status.protocol}${mode}. The controller reported a ${status.protocol_info?.max_width} × ${status.protocol_info?.max_height} work grid.`
+    ? `Detected ${status.protocolInfo?.label || status.protocol}${mode}. The controller reported a ${status.protocolInfo?.maxWidth} × ${status.protocolInfo?.maxHeight} work grid.`
     : '';
-  ui.protocol.disabled = Boolean(status.connected);
+  ui.protocol.disabled = status.connected;
   ui.badge.className = `badge ${status.connected ? 'online' : 'offline'}`;
   ui.phase.textContent = status.phase || 'Unknown';
   if (status.error) showError(status.error);
   else if (errorVisibleUntil && Date.now() >= errorVisibleUntil) clearError();
-  const total = Number(status.total || 0);
-  const sent = Number(status.sent || 0);
+  const { sent, total } = status;
   ui.progress.value = total ? Math.round(sent / total * 100) : 0;
   ui.statusDetail.textContent = status.connected
-    ? `${status.protocol_info?.label || status.protocol}${mode}${status.uploading ? ` · ${sent.toLocaleString()} / ${total.toLocaleString()} bytes` : ''}${status.last_command_hex ? ` · sent ${status.last_command_hex}` : ''}${status.last_command_reply_hex ? ` · reply ${status.last_command_reply_hex}` : ''}`
+    ? `${status.protocolInfo?.label || status.protocol}${mode}${status.uploading ? ` · ${sent.toLocaleString()} / ${total.toLocaleString()} bytes` : ''}${status.lastCommandHex ? ` · sent ${status.lastCommandHex}` : ''}${status.lastCommandReplyHex ? ` · reply ${status.lastCommandReplyHex}` : ''}`
     : 'Turn on the engraver and connect its USB data cable.';
   if (workAreaChanged) updateProtocolUI();
   updateButtons();
@@ -783,59 +868,50 @@ async function connect() {
   connectPending = true;
   updateButtons();
   try {
-    // A CH340 may disappear and return under a different /dev name. Refresh
-    // immediately before opening it instead of trusting the initial page load.
-    await refreshPorts();
-    if (!ui.port.value) throw new Error('No serial device is available. Reconnect USB and try again.');
-    const status = await api('/api/connect', { method: 'POST', body: JSON.stringify({ port: ui.port.value, protocol: ui.protocol.value }) });
-    renderStatus(status);
-    if (ui.protocol.value === 'dk8-official' && !status.verified) {
-      showError(new Error('No DK-8-KZ mode reply was received. Commands are disabled until the controller is identified.'));
+    // With no earlier choice this opens the picker, which needs the click.
+    const port = selectedPort() ?? await choosePort();
+    if (!port) return;
+    await controller.connect(port, protocolName());
+    if (latestStatus.protocol === 'dk8-official' && !latestStatus.verified) {
+      showError('No DK-8-KZ mode reply was received. Commands are disabled until the controller is identified.');
     }
   } catch (error) { showError(error); }
   finally { connectPending = false; updateButtons(); }
 }
 
-async function sendAction(action, parameters = {}) {
+async function sendAction(action: string, parameters: ActionParameters = {}): Promise<boolean> {
   clearError();
-  if (actionPending) return;
-  actionPending = true;
+  // Stop always goes through; the controller runs it after the current command.
+  if (pendingActions && action !== 'stop') return false;
+  pendingActions += 1;
   updateButtons();
   try {
-    const status = await api('/api/action', {
-      method: 'POST',
-      body: JSON.stringify({ action, parameters, safety_acknowledged: ui.safety.checked }),
-    });
-    renderStatus(status);
+    await controller.action(action, parameters, ui.safety.checked);
     return true;
   } catch (error) { showError(error); return false; }
-  finally { actionPending = false; updateButtons(); }
+  finally { pendingActions -= 1; updateButtons(); }
+}
+
+function jobRequest(bitmap: PackedBitmap): JobRequest {
+  return { ...bitmap, burnTime: Number(ui.burnTime.value), power: Number(ui.power.value), idlePower: 1 };
 }
 
 async function startJob() {
   if (!packedBitmap) return;
   clearError();
+  const stopsBefore = stopCount;
   try {
-    if (!await ensureOutlineStopped()) return;
-    // Mode-4 retains its verified framebuffer. Prepare it once, then /api/jobs
-    // can send only burn time + start when this exact image is still resident.
+    if (!await ensureOutlineStopped() || stopCount !== stopsBefore) return;
+    // Mode 4 retains its framebuffer. Prepare it once; starting this exact
+    // image again then sends only the burn time and start command.
     if (!await ensurePrepared()) return;
-    const status = await api('/api/jobs', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...packedBitmap,
-        burn_time: Number(ui.burnTime.value),
-        power: Number(ui.power.value),
-        idle_power: 1,
-        safety_acknowledged: ui.safety.checked,
-      }),
-    });
-    renderStatus(status);
+    if (stopCount !== stopsBefore || !packedBitmap) return;
+    await controller.startJob(jobRequest(packedBitmap), ui.safety.checked);
   } catch (error) { showError(error); }
 }
 
 ui.imageFile.addEventListener('change', () => {
-  const file = ui.imageFile.files[0];
+  const file = ui.imageFile.files?.[0];
   if (!file) return;
   const image = new Image();
   image.onload = () => {
@@ -898,11 +974,11 @@ ui.burnTime.addEventListener('input', () => {
   markMaterialCustom();
 });
 ui.power.addEventListener('input', () => { ui.powerValue.textContent = `${ui.power.value}%`; markMaterialCustom(); });
-$('#refreshPorts').addEventListener('click', refreshPorts);
+ui.choosePort.addEventListener('click', () => void choosePort());
 ui.connect.addEventListener('click', connect);
 ui.disconnect.addEventListener('click', async () => {
   try {
-    renderStatus(await api('/api/disconnect', { method: 'POST', body: '{}' }));
+    await controller.disconnect();
     outlineActive = false;
     outlineStateKnown = false;
     updateButtons();
@@ -917,14 +993,16 @@ ui.outline.addEventListener('click', async () => {
     }
     return;
   }
-  const max = Number(capabilities().max_width || 0);
+  const max = Number(capabilities().maxWidth || 0);
   if (!packedBitmap || packedBitmap.width < 1 || packedBitmap.height < 1 || packedBitmap.width > max || packedBitmap.height > max) {
     rebuildPreview();
     showError(new Error(`The image was prepared for a different protocol and is being resized to ${max} × ${max}. Try Outline again when the preview updates.`));
     return;
   }
-  if (!await ensureOutlineStopped()) return;
+  const stopsBefore = stopCount;
+  if (!await ensureOutlineStopped() || stopCount !== stopsBefore) return;
   if (!await ensurePrepared()) return;
+  if (stopCount !== stopsBefore || !packedBitmap) return;
   if (await sendAction('outline', {
     width: packedBitmap.width,
     height: packedBitmap.height,
@@ -938,6 +1016,7 @@ ui.outline.addEventListener('click', async () => {
 });
 ui.start.addEventListener('click', startJob);
 ui.stop.addEventListener('click', async () => {
+  stopCount += 1;
   if (await sendAction('stop')) {
     outlineActive = false;
     outlineStateKnown = true;
@@ -969,17 +1048,18 @@ ui.pointMode.addEventListener('click', () => {
   setEditorMode(editorMode === 'point' ? 'move' : 'point');
 });
 ui.preview.addEventListener('click', async event => {
-  if (editorMode !== 'point' || actionPending || ui.pointMode.disabled) return;
+  if (editorMode !== 'point' || pendingActions || ui.pointMode.disabled) return;
   const rect = ui.preview.getBoundingClientRect();
-  const maximumX = Number(capabilities().max_width);
-  const maximumY = Number(capabilities().max_height || maximumX);
+  const maximumX = Number(capabilities().maxWidth);
+  const maximumY = Number(capabilities().maxHeight || maximumX);
   const x = Math.max(0, Math.min(maximumX - 1, Math.floor((event.clientX - rect.left) * ui.preview.width / rect.width)));
   const y = Math.max(0, Math.min(maximumY - 1, Math.floor((event.clientY - rect.top) * ui.preview.height / rect.height)));
+  const stopsBefore = stopCount;
   const previous = laserPoint;
   laserPoint = { x, y };
   renderPointPreview();
   updateEditorUI();
-  if (!await ensureOutlineStopped() || !await sendAction('point', { x, y })) {
+  if (!await ensureOutlineStopped() || stopCount !== stopsBefore || !await sendAction('point', { x, y })) {
     laserPoint = previous;
     // The mode can change while the requests are pending (e.g. Disconnect).
     if (editorMode === 'point') renderPointPreview();
@@ -988,7 +1068,7 @@ ui.preview.addEventListener('click', async event => {
   }
 });
 
-function canvasPoint(event) {
+function canvasPoint(event: PointerEvent): CanvasPoint {
   const rect = ui.preview.getBoundingClientRect();
   return {
     x: (event.clientX - rect.left) * ui.preview.width / rect.width,
@@ -997,8 +1077,8 @@ function canvasPoint(event) {
   };
 }
 
-function artworkHit(point) {
-  const corners = {
+function artworkHit(point: CanvasPoint): string | null {
+  const corners: Record<string, [number, number]> = {
     nw: [artworkLeft, artworkTop],
     ne: [artworkLeft + artworkWidth, artworkTop],
     sw: [artworkLeft, artworkTop + artworkHeight],
@@ -1012,11 +1092,11 @@ function artworkHit(point) {
   return null;
 }
 
-function beginArtworkDrag(event, point) {
-  if (!packedBitmap || artworkWidth === null) return;
+function beginArtworkDrag(event: PointerEvent, point: CanvasPoint) {
+  if (!packedBitmap || !artworkWidth) return;
   const handle = artworkHit(point);
   if (!handle) return;
-  pointerDrag = {
+  artworkDrag = {
     kind: handle,
     pointerId: event.pointerId,
     startX: point.x,
@@ -1030,34 +1110,35 @@ function beginArtworkDrag(event, point) {
   event.preventDefault();
 }
 
-function updateArtworkDrag(point) {
-  const maximum = Number(protocolProfiles[ui.protocol.value].max_width);
-  if (pointerDrag.kind === 'move') {
-    artworkLeft = pointerDrag.left + point.x - pointerDrag.startX;
-    artworkTop = pointerDrag.top + point.y - pointerDrag.startY;
+function updateArtworkDrag(point: Point) {
+  if (!artworkDrag) return;
+  const maximum = Number(protocolProfiles[protocolName()].maxWidth);
+  if (artworkDrag.kind === 'move') {
+    artworkLeft = artworkDrag.left + point.x - artworkDrag.startX;
+    artworkTop = artworkDrag.top + point.y - artworkDrag.startY;
     clampArtwork(maximum);
     renderPlacement();
     return;
   }
-  const leftSide = pointerDrag.kind.includes('w');
-  const topSide = pointerDrag.kind.includes('n');
+  const leftSide = artworkDrag.kind.includes('w');
+  const topSide = artworkDrag.kind.includes('n');
   const directionX = leftSide ? -1 : 1;
   const directionY = topSide ? -1 : 1;
-  const anchorX = leftSide ? pointerDrag.left + pointerDrag.width : pointerDrag.left;
-  const anchorY = topSide ? pointerDrag.top + pointerDrag.height : pointerDrag.top;
+  const anchorX = leftSide ? artworkDrag.left + artworkDrag.width : artworkDrag.left;
+  const anchorY = topSide ? artworkDrag.top + artworkDrag.height : artworkDrag.top;
   const maximumWidth = directionX > 0 ? maximum - anchorX : anchorX;
   const maximumHeight = directionY > 0 ? maximum - anchorY : anchorY;
   let nextWidth = Math.max(8, Math.min(maximumWidth, Math.abs(point.x - anchorX)));
   let nextHeight = Math.max(8, Math.min(maximumHeight, Math.abs(point.y - anchorY)));
   if (ui.lockAspect.checked) {
-    const widthScale = nextWidth / pointerDrag.width;
-    const heightScale = nextHeight / pointerDrag.height;
+    const widthScale = nextWidth / artworkDrag.width;
+    const heightScale = nextHeight / artworkDrag.height;
     const wantedScale = Math.abs(widthScale - 1) >= Math.abs(heightScale - 1) ? widthScale : heightScale;
-    const minimumScale = Math.max(8 / pointerDrag.width, 8 / pointerDrag.height);
-    const maximumScale = Math.min(maximumWidth / pointerDrag.width, maximumHeight / pointerDrag.height);
+    const minimumScale = Math.max(8 / artworkDrag.width, 8 / artworkDrag.height);
+    const maximumScale = Math.min(maximumWidth / artworkDrag.width, maximumHeight / artworkDrag.height);
     const scale = Math.max(minimumScale, Math.min(maximumScale, wantedScale));
-    nextWidth = pointerDrag.width * scale;
-    nextHeight = pointerDrag.height * scale;
+    nextWidth = artworkDrag.width * scale;
+    nextHeight = artworkDrag.height * scale;
   }
   artworkWidth = Math.max(1, Math.round(nextWidth));
   artworkHeight = Math.max(1, Math.round(nextHeight));
@@ -1067,7 +1148,7 @@ function updateArtworkDrag(point) {
   rebuildPreview();
 }
 
-function cropHit(point) {
+function cropHit(point: CanvasPoint): string | null {
   if (!cropEditor) return null;
   const { left, top, right, bottom } = cropEditor.selection;
   const radius = point.hitRadius;
@@ -1090,19 +1171,19 @@ function cropHit(point) {
   return null;
 }
 
-function normalizedCropPoint(point) {
-  const { imageX, imageY, displayWidth, displayHeight } = cropEditor;
+function normalizedCropPoint(point: Point, { imageX, imageY, displayWidth, displayHeight }: CropEditor): Point {
   return {
     x: Math.max(0, Math.min(1, (point.x - imageX) / displayWidth)),
     y: Math.max(0, Math.min(1, (point.y - imageY) / displayHeight)),
   };
 }
 
-function beginCropDrag(event, point) {
+function beginCropDrag(event: PointerEvent, point: CanvasPoint) {
+  if (!cropEditor || !cropDraft) return;
   const handle = cropHit(point);
   if (!handle) return;
-  const normalized = normalizedCropPoint(point);
-  pointerDrag = {
+  const normalized = normalizedCropPoint(point, cropEditor);
+  cropDrag = {
     kind: handle,
     pointerId: event.pointerId,
     startX: normalized.x,
@@ -1114,31 +1195,32 @@ function beginCropDrag(event, point) {
   event.preventDefault();
 }
 
-function updateCropDrag(point) {
-  const current = normalizedCropPoint(point);
-  const start = pointerDrag.selection;
+function updateCropDrag(point: Point) {
+  if (!cropDrag || !cropEditor) return;
+  const current = normalizedCropPoint(point, cropEditor);
+  const start = cropDrag.selection;
   const minimum = .02;
-  if (pointerDrag.kind === 'new') {
+  if (cropDrag.kind === 'new') {
     cropDraft = {
-      x1: Math.min(pointerDrag.startX, current.x),
-      y1: Math.min(pointerDrag.startY, current.y),
-      x2: Math.max(pointerDrag.startX, current.x),
-      y2: Math.max(pointerDrag.startY, current.y),
+      x1: Math.min(cropDrag.startX, current.x),
+      y1: Math.min(cropDrag.startY, current.y),
+      x2: Math.max(cropDrag.startX, current.x),
+      y2: Math.max(cropDrag.startY, current.y),
     };
-  } else if (pointerDrag.kind === 'move') {
+  } else if (cropDrag.kind === 'move') {
     const width = start.x2 - start.x1;
     const height = start.y2 - start.y1;
-    const dx = Math.max(-start.x1, Math.min(1 - start.x2, current.x - pointerDrag.startX));
-    const dy = Math.max(-start.y1, Math.min(1 - start.y2, current.y - pointerDrag.startY));
+    const dx = Math.max(-start.x1, Math.min(1 - start.x2, current.x - cropDrag.startX));
+    const dy = Math.max(-start.y1, Math.min(1 - start.y2, current.y - cropDrag.startY));
     cropDraft = { x1: start.x1 + dx, x2: start.x2 + dx, y1: start.y1 + dy, y2: start.y2 + dy };
     cropDraft.x2 = cropDraft.x1 + width;
     cropDraft.y2 = cropDraft.y1 + height;
   } else {
     cropDraft = { ...start };
-    if (pointerDrag.kind.includes('w')) cropDraft.x1 = Math.min(start.x2 - minimum, current.x);
-    if (pointerDrag.kind.includes('e')) cropDraft.x2 = Math.max(start.x1 + minimum, current.x);
-    if (pointerDrag.kind.includes('n')) cropDraft.y1 = Math.min(start.y2 - minimum, current.y);
-    if (pointerDrag.kind.includes('s')) cropDraft.y2 = Math.max(start.y1 + minimum, current.y);
+    if (cropDrag.kind.includes('w')) cropDraft.x1 = Math.min(start.x2 - minimum, current.x);
+    if (cropDrag.kind.includes('e')) cropDraft.x2 = Math.max(start.x1 + minimum, current.x);
+    if (cropDrag.kind.includes('n')) cropDraft.y1 = Math.min(start.y2 - minimum, current.y);
+    if (cropDrag.kind.includes('s')) cropDraft.y2 = Math.max(start.y1 + minimum, current.y);
   }
   cropDraft.x1 = Math.max(0, Math.min(1 - minimum, cropDraft.x1));
   cropDraft.y1 = Math.max(0, Math.min(1 - minimum, cropDraft.y1));
@@ -1153,20 +1235,21 @@ ui.preview.addEventListener('pointerdown', event => {
   if (editorMode === 'crop') beginCropDrag(event, point);
 });
 ui.preview.addEventListener('pointermove', event => {
-  if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
+  if (event.pointerId !== (artworkDrag ?? cropDrag)?.pointerId) return;
   const point = canvasPoint(event);
   if (editorMode === 'move') updateArtworkDrag(point);
   if (editorMode === 'crop') updateCropDrag(point);
 });
-function finishPointerDrag(event) {
-  if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
+function finishPointerDrag(event: PointerEvent) {
+  if (event.pointerId !== (artworkDrag ?? cropDrag)?.pointerId) return;
   if (ui.preview.hasPointerCapture(event.pointerId)) ui.preview.releasePointerCapture(event.pointerId);
-  pointerDrag = null;
+  artworkDrag = null;
+  cropDrag = null;
 }
 ui.preview.addEventListener('pointerup', finishPointerDrag);
 ui.preview.addEventListener('pointercancel', finishPointerDrag);
 
-async function ensureOutlineStopped() {
+async function ensureOutlineStopped(): Promise<boolean> {
   if (ui.protocol.value !== 'dk8-official' || (outlineStateKnown && !outlineActive)) return true;
   const stopped = await sendAction('outline-stop');
   if (stopped) {
@@ -1209,7 +1292,7 @@ function currentPreparationKey() {
   ].join(':');
 }
 
-async function ensurePrepared() {
+async function ensurePrepared(): Promise<boolean> {
   if (!capabilities().prepare) return true;
   const key = currentPreparationKey();
   if (key && preparedKey === key && latestStatus.prepared) return true;
@@ -1218,25 +1301,9 @@ async function ensurePrepared() {
   updateButtons();
   clearError();
   try {
-    let status = await api('/api/prepare', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...packedBitmap,
-        burn_time: Number(ui.burnTime.value),
-        power: Number(ui.power.value),
-        idle_power: 1,
-      }),
-    });
-    renderStatus(status);
-    const deadline = Date.now() + 20000;
-    while (status.uploading && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 150));
-      status = await api('/api/status');
-      renderStatus(status);
-    }
-    if (status.uploading) throw new Error('Positioning image upload timed out. Use Stop / reset before retrying.');
-    if (status.error) throw new Error(status.error);
-    if (!status.prepared) throw new Error('The controller did not confirm the positioning image.');
+    await controller.prepareJob(jobRequest(packedBitmap));
+    if (latestStatus.error) throw new Error(latestStatus.error);
+    if (!latestStatus.prepared) throw new Error('The image upload was stopped.');
     preparedKey = key;
     return true;
   } catch (error) {
@@ -1248,7 +1315,7 @@ async function ensurePrepared() {
     updateButtons();
   }
 }
-function sendPositionAction(action) {
+function sendPositionAction(action: string) {
   if (!packedBitmap) return;
   const step = 4;
   let left = artworkLeft;
@@ -1259,19 +1326,19 @@ function sendPositionAction(action) {
   if (action === 'right') left += step;
   if (action === 'home') { left = 0; top = 0; }
   if (action === 'center') {
-    left = Math.floor((Number(capabilities().max_width) - packedBitmap.width) / 2);
-    top = Math.floor((Number(capabilities().max_height) - packedBitmap.height) / 2);
+    left = Math.floor((Number(capabilities().maxWidth) - packedBitmap.width) / 2);
+    top = Math.floor((Number(capabilities().maxHeight) - packedBitmap.height) / 2);
   }
-  left = Math.max(0, Math.min(Number(capabilities().max_width) - artworkWidth, left));
-  top = Math.max(0, Math.min(Number(capabilities().max_height) - artworkHeight, top));
+  left = Math.max(0, Math.min(Number(capabilities().maxWidth) - artworkWidth, left));
+  top = Math.max(0, Math.min(Number(capabilities().maxHeight) - artworkHeight, top));
   artworkLeft = left;
   artworkTop = top;
   renderPlacement();
   sendAction(action, { width: packedBitmap.width, height: packedBitmap.height, left, top });
 }
 
-$$('[data-action]').forEach(button => button.addEventListener('click', () => {
-  const action = button.dataset.action;
+actionButtons.forEach(button => button.addEventListener('click', () => {
+  const action = button.dataset.action ?? '';
   if (capabilities().placement && ['up', 'down', 'left', 'right', 'home', 'center'].includes(action)) {
     sendPositionAction(action);
   } else {
@@ -1279,9 +1346,10 @@ $$('[data-action]').forEach(button => button.addEventListener('click', () => {
   }
 }));
 
-async function poll() {
-  try { renderStatus(await api('/api/status')); } catch (error) { showError(error); }
-}
+// Closing the page during an upload leaves the controller waiting for data.
+window.addEventListener('beforeunload', event => {
+  if (latestStatus.uploading) event.preventDefault();
+});
 
 updateRenderModeUI();
 updateAdvancedValues();
@@ -1289,5 +1357,16 @@ updateAdvancedUI();
 updateTransformState();
 updateProtocolUI();
 updateEditorUI();
-refreshPorts().then(poll);
-setInterval(poll, 800);
+renderStatus(controller.status());
+if (navigator.serial) {
+  navigator.serial.addEventListener('connect', () => void refreshPorts());
+  navigator.serial.addEventListener('disconnect', () => void refreshPorts());
+  void refreshPorts();
+} else {
+  ui.unsupported.hidden = false;
+  ui.unsupported.textContent = window.isSecureContext
+    ? 'This browser cannot talk to serial devices. Use Chrome or Edge on a computer to connect the engraver. You can still prepare artwork here.'
+    : 'Browsers allow serial devices only on HTTPS or localhost pages. Open this app from one of those to connect the engraver.';
+}
+// Clears an old error message once it has been shown long enough.
+setInterval(() => renderStatus(controller.status()), 1000);

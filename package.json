@@ -1,0 +1,24 @@
+{
+  "name": "neje-revival",
+  "version": "0.3.0",
+  "description": "A static Web Serial controller for legacy NEJE DK-8-KZ laser engravers",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "^20.19.0 || >=22.12.0" },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "compare": "vitest run --config emulator/vitest.config.ts",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/w3c-web-serial": "^1.0.9",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
